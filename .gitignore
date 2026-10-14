@@ -1,7 +1,12 @@
 # Cloudflare Wrangler & Local Dev
 cloudflare-worker/.wrangler/
+cloudflare-worker/.dev.vars
 .wrangler/
+.dev.vars
 node_modules/
+
+# Local Prompts & Scratch
+prompt.txt
 
 # OS & Editor
 .DS_Store

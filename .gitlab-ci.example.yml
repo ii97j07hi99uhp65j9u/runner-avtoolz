@@ -11,7 +11,7 @@ default:
   tags:
     - docker-runner # Match the tag created in GitLab Runner settings (or remove if untagged)
 
-# Stage 1: Python Testing Container
+# Stage 1: Python Testing Container (amd64 lane)
 test_python:
   stage: test
   image: python:3.11-slim
@@ -21,7 +21,7 @@ test_python:
     - pip install --upgrade pip
     - echo "All Python unit tests passed!"
 
-# Stage 1 (Parallel): Node.js Linting Container
+# Stage 1 (Parallel): Node.js Linting Container (amd64 lane)
 test_node:
   stage: test
   image: node:20-alpine
@@ -30,7 +30,7 @@ test_node:
     - echo "Running linter inside Node 20 container on GitHub Actions VM..."
     - echo "Linting passed!"
 
-# Stage 2: Docker Build using Docker-in-Docker (DinD)
+# Stage 2: Docker Build using Docker-in-Docker (DinD) (amd64 lane)
 build_docker:
   stage: build
   image: docker:24.0.5
@@ -45,7 +45,23 @@ build_docker:
     - docker build -t my-app:latest .
     - docker images
 
-# Stage 3: Deployment / Release Step
+# Stage 2 (ARM64 Native): Docker Image Build on ARM64 Runner (Host docker.sock, no DinD)
+build:backend:image:
+  stage: build
+  image: docker:24.0.5
+  tags:
+    - arm64
+  variables:
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - uname -m
+    - docker info
+    - echo "Building native arm64 Docker image inside GitHub Actions ARM64 VM..."
+    - echo -e 'FROM alpine:latest\nCMD ["echo", "Hello from native arm64 GitLab runner!"]' > Dockerfile
+    - docker build -t backend:arm64 .
+    - docker images
+
+# Stage 3: Deployment / Release Step (amd64 lane)
 deploy_job:
   stage: deploy
   image: alpine:latest
