@@ -119,7 +119,7 @@ The Cloudflare Worker acts as the central router for all your runner repositorie
      ```
    - Authenticate with Cloudflare, save `GH_PAT`, and deploy:
      ```bash
-     cd cloudflare-worker && npx wrangler login
+     cd cloudflare-worker && mise exec wrangler -- wrangler login
      mise run worker:secret:pat        # Paste your github_pat_... token when prompted
      mise run worker:deploy
      ```
@@ -155,7 +155,7 @@ The Cloudflare Worker acts as the central router for all your runner repositorie
 
 1. In your GitLab project: go to **Settings** > **Webhooks** > **Add new webhook**.
 2. **URL**: `https://<YOUR_CLOUDFLARE_WORKER_URL>/dispatch/<GITHUB_RUNNER_REPO_NAME>`  
-   *(Example: `https://gitlab-gha-bridge.my-subdomain.workers.dev/dispatch/runner-my-project`)*
+   *(Example: `https://my-worker-name.my-subdomain.workers.dev/dispatch/runner-my-project`)*
 3. **Authentication**:
    - Under **Signing token**, click **Generate signing token** and copy the `whsec_...` key.
    - Save the key into your Cloudflare Worker:

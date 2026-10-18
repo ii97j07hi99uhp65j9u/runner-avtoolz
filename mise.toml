@@ -13,24 +13,24 @@ run = "actionlint .github/workflows/*.yml"
 [tasks."worker:dev"]
 description = "Start local Cloudflare Worker development server"
 dir = "cloudflare-worker"
-run = "npx wrangler dev"
+run = "mise exec wrangler -- wrangler dev"
 
 [tasks."worker:deploy"]
 description = "Deploy Cloudflare Worker bridge to Cloudflare"
 dir = "cloudflare-worker"
-run = "npx wrangler deploy"
+run = "mise exec wrangler -- wrangler deploy"
 
 [tasks."worker:secret:pat"]
 description = "Set GitHub Personal Access Token in Cloudflare Worker secrets"
 dir = "cloudflare-worker"
-run = "npx wrangler secret put GH_PAT"
+run = "mise exec wrangler -- wrangler secret put GH_PAT"
 
 [tasks."worker:secret:signing-token"]
 description = "Set GitLab Standard Webhook Signing Token (HMAC-SHA256) in Cloudflare secrets"
 dir = "cloudflare-worker"
-run = "npx wrangler secret put GITLAB_SIGNING_TOKEN"
+run = "mise exec wrangler -- wrangler secret put GITLAB_SIGNING_TOKEN"
 
 [tasks."worker:secret:token"]
 description = "Set legacy GitLab X-Gitlab-Token secret in Cloudflare secrets"
 dir = "cloudflare-worker"
-run = "npx wrangler secret put GITLAB_SECRET_TOKEN"
+run = "mise exec wrangler -- wrangler secret put GITLAB_SECRET_TOKEN"
