@@ -1,10 +1,10 @@
-name = "runner-avtoolz"
+name = "gitlab-gha-bridge"
 main = "worker.js"
 compatibility_date = "2024-01-01"
 
 [vars]
 # Your GitHub Username or Organization
-GH_OWNER = "ii97j07hi99uhp65j9u"
+GH_OWNER = "junevm"
 
 # Optional fallback default repository
 # GH_DEFAULT_REPO = "default-runner-repo"
