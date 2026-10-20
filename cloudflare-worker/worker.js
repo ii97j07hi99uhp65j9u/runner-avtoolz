@@ -13,28 +13,37 @@
  *   - event_type: Dispatched GitHub repository_dispatch event name (default: gitlab_pipeline).
  */
 
-async function verifyHmacSignature(signingToken, messageId, timestamp, rawBody, receivedSignatures) {
-  if (!signingToken || !messageId || !timestamp || !receivedSignatures) return false;
-  try {
-    const rawKeyBase64 = signingToken.replace(/^whsec_/, "");
-    const binaryKey = Uint8Array.from(atob(rawKeyBase64), (c) => c.charCodeAt(0));
-    const key = await crypto.subtle.importKey(
-      "raw",
-      binaryKey,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const message = `${messageId}.${timestamp}.${rawBody}`;
-    const sigBuffer = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
-    const expectedSig = "v1," + btoa(String.fromCharCode(...new Uint8Array(sigBuffer)));
+async function verifyHmacSignature(signingTokens, messageId, timestamp, rawBody, receivedSignatures) {
+  if (!signingTokens || !messageId || !timestamp || !receivedSignatures) return false;
+  const tokenList = signingTokens.split(",").map((t) => t.trim()).filter(Boolean);
+  for (const signingToken of tokenList) {
+    try {
+      const rawKeyBase64 = signingToken.replace(/^whsec_/, "");
+      const binaryKey = Uint8Array.from(atob(rawKeyBase64), (c) => c.charCodeAt(0));
+      const key = await crypto.subtle.importKey(
+        "raw",
+        binaryKey,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      );
+      const message = `${messageId}.${timestamp}.${rawBody}`;
+      const sigBuffer = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+      const expectedSig = "v1," + btoa(String.fromCharCode(...new Uint8Array(sigBuffer)));
 
-    // Split space-separated signatures and compare
-    const sigList = receivedSignatures.split(" ");
-    return sigList.includes(expectedSig);
-  } catch {
-    return false;
+      // Split space-separated signatures and compare
+      const sigList = receivedSignatures.split(" ");
+      if (sigList.includes(expectedSig)) return true;
+    } catch {
+      continue;
+    }
   }
+  return false;
+}
+
+function isArm64Job(jobName) {
+  if (!jobName) return false;
+  return jobName.startsWith("build:backend:image") || jobName.includes(":arm64") || jobName.endsWith("-arm64");
 }
 
 function jobMatchesFilter(jobName, onlyList, excludeList) {
@@ -261,55 +270,117 @@ export default {
       );
     }
 
-    // Dispatch JIT event to GitHub Actions
-    const ghApiBase = env.GH_API_BASE || "https://api.github.com";
-    const ghApiUrl = `${ghApiBase}/repos/${githubOwner}/${targetRepo}/dispatches`;
-    const ghResponse = await fetch(ghApiUrl, {
-      method: "POST",
-      headers: {
-        "Accept": "application/vnd.github+json",
-        "Authorization": `Bearer ${githubToken}`,
-        "User-Agent": "GitLab-GHA-Bridge",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        event_type: eventTypeParam,
-        client_payload: {
-          pipeline_id: pipelineId,
-          ref: refName,
-          project_id: payload.project?.id || payload.project_id,
-          project_name: payload.project?.name || payload.repository?.name,
-          user: payload.user?.username || payload.user_username,
+    // Determine target dispatch event(s)
+    const dispatches = [];
+
+    if (url.searchParams.has("event_type")) {
+      // Explicit event type requested via query parameter
+      dispatches.push({
+        eventType: eventTypeParam,
+        stage: activeStage,
+        workers: requiredWorkers,
+      });
+    } else if (objectKind === "pipeline" || eventType === "Pipeline Hook") {
+      const builds = payload.builds || [];
+      const pendingBuilds = builds.filter(
+        (b) => b.status === "pending" && jobMatchesFilter(b.name, onlyPrefixes, excludePrefixes)
+      );
+
+      const arm64Builds = pendingBuilds.filter((b) => isArm64Job(b.name));
+      const amd64Builds = pendingBuilds.filter((b) => !isArm64Job(b.name));
+
+      if (arm64Builds.length > 0) {
+        dispatches.push({
+          eventType: "gitlab_pipeline_arm64",
+          stage: arm64Builds[0]?.stage || "default",
+          workers: arm64Builds.length,
+        });
+      }
+      if (amd64Builds.length > 0) {
+        dispatches.push({
+          eventType: "gitlab_pipeline",
+          stage: amd64Builds[0]?.stage || "default",
+          workers: amd64Builds.length,
+        });
+      }
+      if (dispatches.length === 0) {
+        dispatches.push({
+          eventType: "gitlab_pipeline",
           stage: activeStage,
           workers: requiredWorkers,
-          event_type: objectKind,
-        },
-      }),
-    });
+        });
+      }
+    } else if (objectKind === "build" || eventType === "Job Hook") {
+      const jobName = payload.build_name || payload.name || "";
+      const targetEventType = isArm64Job(jobName) ? "gitlab_pipeline_arm64" : "gitlab_pipeline";
+      dispatches.push({
+        eventType: targetEventType,
+        stage: activeStage,
+        workers: 1,
+      });
+    }
 
-    if (!ghResponse.ok) {
-      const errorText = await ghResponse.text();
+    // Dispatch JIT event(s) to GitHub Actions
+    const ghApiBase = env.GH_API_BASE || "https://api.github.com";
+    const ghApiUrl = `${ghApiBase}/repos/${githubOwner}/${targetRepo}/dispatches`;
+
+    try {
+      const results = await Promise.all(
+        dispatches.map(async (d) => {
+          const ghResponse = await fetch(ghApiUrl, {
+            method: "POST",
+            headers: {
+              "Accept": "application/vnd.github+json",
+              "Authorization": `Bearer ${githubToken}`,
+              "User-Agent": "GitLab-GHA-Bridge",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              event_type: d.eventType,
+              client_payload: {
+                pipeline_id: pipelineId,
+                ref: refName,
+                project_id: payload.project?.id || payload.project_id,
+                project_name: payload.project?.name || payload.repository?.name,
+                user: payload.user?.username || payload.user_username,
+                stage: d.stage,
+                workers: d.workers,
+                event_type: objectKind,
+              },
+            }),
+          });
+
+          if (!ghResponse.ok) {
+            const errorText = await ghResponse.text();
+            throw new Error(`GitHub API error (${ghResponse.status}): ${errorText}`);
+          }
+          return {
+            event_type: d.eventType,
+            stage: d.stage,
+            workers: d.workers,
+          };
+        })
+      );
+
       return new Response(
         JSON.stringify({
-          error: `GitHub API error (${ghResponse.status})`,
+          message: "Successfully dispatched JIT runner event(s) to GitHub Actions!",
           target_repo: `${githubOwner}/${targetRepo}`,
-          details: errorText,
+          dispatches: results,
+          pipeline_id: pipelineId,
+          event_type_kind: objectKind,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (err) {
+      return new Response(
+        JSON.stringify({
+          error: "Failed to dispatch event to GitHub Actions",
+          target_repo: `${githubOwner}/${targetRepo}`,
+          details: err.message,
         }),
         { status: 502, headers: { "Content-Type": "application/json" } }
       );
     }
-
-    return new Response(
-      JSON.stringify({
-        message: "Successfully dispatched JIT runner event to GitHub Actions!",
-        target_repo: `${githubOwner}/${targetRepo}`,
-        event_type: eventTypeParam,
-        pipeline_id: pipelineId,
-        stage: activeStage,
-        workers: requiredWorkers,
-        event_type_kind: objectKind,
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } }
-    );
   },
 };
